@@ -1,0 +1,217 @@
+// prisma/schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String  @id @default(uuid()) @db.Uuid
+  username     String  @unique
+  email        String  @unique
+  passwordHash String?
+
+  firstName String @default("")
+  lastName  String @default("")
+
+  totalCredits      Int       @default(100)
+  creditsUsed       Int       @default(0)
+  creditRefreshDate DateTime? @db.Timestamptz(6)
+
+  tokenVersion Int @default(0) // increments on logout -> invalidates refresh
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  profile UserProfile?
+
+  passwordResets PasswordResetToken[]
+
+  whatsappConnections WhatsAppConnection[]
+
+  fileAttachments FileAttachment[]
+  triggers        Trigger[]
+  agents          Agent[]
+
+  @@map("api_agents_user")
+}
+
+model UserProfile {
+  id     String @id @default(uuid()) @db.Uuid
+  userId String @unique @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  isVerified                 Boolean   @default(false)
+  verificationToken          String? // UUID string
+  verificationTokenCreatedAt DateTime? @db.Timestamptz(6)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@map("api_agents_user_profile")
+}
+
+model PasswordResetToken {
+  id     String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  tokenHash String
+  expiresAt DateTime  @db.Timestamptz(6)
+  usedAt    DateTime? @db.Timestamptz(6)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([userId])
+  @@map("api_agents_password_reset_tokens")
+}
+
+model TwilioPhoneNumber {
+  id          Int      @id @default(autoincrement())
+  phoneNumber String   @unique @db.VarChar(20)
+  isActive    Boolean  @default(true)
+  description String   @default("") @db.VarChar(100)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([phoneNumber])
+  @@map("twilio_phone_numbers")
+}
+
+model WhatsAppConnection {
+  id Int @id @default(autoincrement())
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  agentId String? @db.Uuid  
+  agent   Agent? @relation(fields: [agentId], references: [id], onDelete: SetNull)
+
+  phoneNumber String @db.VarChar(20)
+  twilioPhone String @default("") @db.VarChar(20)
+
+  isVerified Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([phoneNumber, twilioPhone])
+  @@index([phoneNumber])
+  @@index([twilioPhone])
+  @@index([phoneNumber, twilioPhone])
+  @@map("whatsapp_connections")
+}
+
+model FileAttachment {
+  id               Int      @id @default(autoincrement())
+
+  // relations
+  userId  String  @db.Uuid
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Agent UUID in Django (serializer expects UUID)
+  agentId String? @db.Uuid
+  agent            Agent?   @relation(fields: [agentId], references: [id], onDelete: SetNull)
+
+  // binary file stored in DB
+  fileContent      Bytes?
+  originalFilename String
+  fileSize         Int      @default(0)
+  mimeType         String   @default("application/octet-stream")
+  isTemporary      Boolean  @default(false)
+  uploadedAt       DateTime @default(now())
+
+  // extraction fields
+  extractedText     String?
+  extractionStatus  String   @default("pending") // pending|success|failed|not_applicable
+
+  @@index([userId])
+  @@index([agentId])
+  @@index([uploadedAt])
+  @@index([mimeType])
+}
+
+model Trigger {
+  id            Int      @id @default(autoincrement())
+
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  agentId       String? @db.Uuid 
+  agent         Agent?   @relation(fields: [agentId], references: [id], onDelete: SetNull)
+
+  workflowId    Int?
+  workflow      Workflow? @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+
+  triggerType    String   // "event" | "cron"
+  triggerSlug    String?  // for composio event triggers
+  message        String
+  output         Json?    // { email: ... } כמו בפייתון
+
+  cronExpression String?
+  timezone       String?  // e.g. Asia/Jerusalem
+  isEnabled      Boolean  @default(true)
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  executions     TriggerExecution[]
+
+  @@index([userId])
+  @@index([agentId])
+  @@index([workflowId])
+  @@index([triggerType])
+  @@index([isEnabled])
+}
+
+model TriggerExecution {
+  executionId        String   @id @default(uuid())
+  triggerId          Int
+  trigger            Trigger  @relation(fields: [triggerId], references: [id], onDelete: Cascade)
+
+  userEmail          String
+  executionTimestamp DateTime @default(now())
+  status             String   // success|failed
+  triggerMessage     String
+  executionTimeMs    Int      @default(0)
+
+  agentExecution     Json?
+  workflowExecution  Json?
+
+  @@index([triggerId])
+  @@index([executionTimestamp])
+  @@index([status])
+}
+
+model Agent {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name      String   @default("")
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  // relations
+  fileAttachments FileAttachment[]
+  triggers        Trigger[]
+  whatsappConnections WhatsAppConnection[]
+
+  @@index([userId])
+  @@map("api_agents_agent")
+}
+
+model Workflow {
+  id        Int      @id @default(autoincrement())
+  name      String   @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // relations
+  triggers Trigger[]
+
+  @@map("workflows")
+}
